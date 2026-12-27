@@ -1,0 +1,67 @@
+name: TPEx daily reports
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/daily.yml']
+  schedule:
+    - cron: '37 10,12 * * *'
+permissions:
+  contents: write
+concurrency: tpex-reports
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and validate TPEx open data
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import assert from 'node:assert/strict'
+          const routes=['tpex_mainboard_peratio_analysis','tpex_mainboard_daily_close_quotes','tpex_3insti_daily_trading']
+          const num=s=>typeof s==='string'&&/^-?d+(?:.d+)?$/.test(s)?Number(s):null
+          let date
+          for(const [i,path] of routes.entries()){
+            const res=await fetch('https://www.tpex.org.tw/openapi/v1/'+path,{redirect:'manual',signal:AbortSignal.timeout(30000)})
+            console.log(path,res.status)
+            assert(res.ok)
+            const rows=await res.json(),roc=rows[0].Date
+            assert(/^d{7}$/.test(roc))
+            const day=String(1911+Number(roc.slice(0,3)))+'-'+roc.slice(3,5)+'-'+roc.slice(5)
+            assert.equal(new Date(day).toISOString().slice(0,10),day)
+            date??=day
+            assert.equal(date,day)
+            const result=Object.create(null)
+            let count=0
+            for(const r of rows){
+              assert.equal(r.Date,roc)
+              const id=r.SecuritiesCompanyCode
+              if(!/^[0-9A-Z]{4,8}$/.test(id))continue
+              let v
+              if(i===0)v=[num(r.PriceEarningRatio),num(r.PriceBookRatio)]
+              if(i===1)v=[num(r.Close)]
+              if(i===2){
+                const o=num(r['ForeignInvestorsInclude MainlandAreaInvestors-Difference'])
+                const [t,b,s]=['Difference','TotalBuy','TotalSell'].map(k=>num(r['SecuritiesInvestmentTrustCompanies-'+k]))
+                const sum=num(r.TotalDifference)
+                if(![o,t,b,s,sum].every(Number.isSafeInteger)||b-s!==t)continue
+                v=[o,t,b,s,sum-o-t,sum]
+              }
+              if(v.some(Number.isFinite))count++
+              result[id]=v
+            }
+            console.log(date,count)
+            assert(count>=600)
+            fs.mkdirSync('reports/'+date,{recursive:true})
+            fs.writeFileSync('reports/'+date+'/'+i+'.json',JSON.stringify({date,i,result}))
+          }
+          if(fs.existsSync('reports/latest.txt'))assert(date>=fs.readFileSync('reports/latest.txt','utf8'))
+          fs.writeFileSync('reports/latest.txt',date)
+          JS
+      - name: Publish verified reports
+        run: |
+          git add -- reports
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update TPEx public reports'
+          git push
