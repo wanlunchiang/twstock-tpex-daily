@@ -13,21 +13,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Download and validate TPEx open data
         run: |
           node --input-type=module <<'JS'
           import fs from 'node:fs'
           import assert from 'node:assert/strict'
           const routes=['tpex_mainboard_peratio_analysis','tpex_mainboard_daily_close_quotes','tpex_3insti_daily_trading']
-          const num=s=>typeof s==='string'&&/^-?d+(?:.d+)?$/.test(s)?Number(s):null
+          const num=s=>typeof s==='string'&&/^-?[0-9]+(?:[.][0-9]+)?$/.test(s)?Number(s):null
           let date
           for(const [i,path] of routes.entries()){
             const res=await fetch('https://www.tpex.org.tw/openapi/v1/'+path,{redirect:'manual',signal:AbortSignal.timeout(30000)})
             console.log(path,res.status)
             assert(res.ok)
             const rows=await res.json(),roc=rows[0].Date
-            assert(/^d{7}$/.test(roc))
+            assert(/^[0-9]{7}$/.test(roc))
             const day=String(1911+Number(roc.slice(0,3)))+'-'+roc.slice(3,5)+'-'+roc.slice(5)
             assert.equal(new Date(day).toISOString().slice(0,10),day)
             date??=day
